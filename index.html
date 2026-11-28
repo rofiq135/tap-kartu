@@ -41,6 +41,10 @@ const $=s=>document.querySelector(s);
 const st={get(k){try{return localStorage.getItem('tap.'+k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem('tap.'+k):localStorage.setItem('tap.'+k,v)}catch(e){}}};
 // Link aplikasi (/exec) dapat diberikan lewat ?api=... atau diisi sekali di layar pengaturan.
 const qp=new URLSearchParams(location.search); if(qp.get('api')) st.set('api',qp.get('api'));
+// Dibuka dari tombol di aplikasi: #k={nama,pin|id,keg} → langsung masuk tanpa login ulang.
+if(location.hash.indexOf('#k=')===0){ try{ const o=JSON.parse(decodeURIComponent(location.hash.slice(3)));
+  st.set('k',JSON.stringify(o.id?{id:o.id,pin:o.pin}:{nama:o.nama,pin:o.pin})); if(o.nama) st.set('nama',o.nama); if(o.keg) st.set('keg',o.keg); }catch(e){}
+  history.replaceState(null,'',location.pathname+location.search); }
 const S={api:st.get('api')||'',info:null,k:JSON.parse(st.get('k')||'null'),nama:st.get('nama')||'',keg:st.get('keg')||'',reader:null,abort:null,scan:false,last:null,log:[],santri:null,busy:false};
 async function call(fn,...args){
   const r=await fetch(S.api,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args}),redirect:'follow'});
