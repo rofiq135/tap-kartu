@@ -40,12 +40,14 @@ button.p{background:var(--ac);border-color:var(--ac);color:#fff} button:disabled
 const $=s=>document.querySelector(s);
 const st={get(k){try{return localStorage.getItem('tap.'+k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem('tap.'+k):localStorage.setItem('tap.'+k,v)}catch(e){}}};
 // Link aplikasi (/exec) dapat diberikan lewat ?api=... atau diisi sekali di layar pengaturan.
-const qp=new URLSearchParams(location.search); if(qp.get('api')) st.set('api',qp.get('api'));
+/** Merapikan link aplikasi: terima juga link dengan /a/macros/domain/, ?v=…, atau spasi. */
+function rapiApi(v){ v=String(v||'').trim(); const m=v.match(/https:\/\/script\.google\.com\/(?:a\/macros\/[^\/\s?#]+|macros)\/s\/[^\s?#\/]+\/exec/); return m?m[0]:''; }
+const qp=new URLSearchParams(location.search); if(rapiApi(qp.get('api'))) st.set('api',rapiApi(qp.get('api')));
 // Dibuka dari tombol di aplikasi: #k={nama,pin|id,keg} → langsung masuk tanpa login ulang.
 if(location.hash.indexOf('#k=')===0){ try{ const o=JSON.parse(decodeURIComponent(location.hash.slice(3)));
   st.set('k',JSON.stringify(o.id?{id:o.id,pin:o.pin}:{nama:o.nama,pin:o.pin})); if(o.nama) st.set('nama',o.nama); if(o.keg) st.set('keg',o.keg); }catch(e){}
   history.replaceState(null,'',location.pathname+location.search); }
-const S={api:st.get('api')||'',info:null,k:JSON.parse(st.get('k')||'null'),nama:st.get('nama')||'',keg:st.get('keg')||'',reader:null,abort:null,scan:false,last:null,log:[],santri:null,busy:false};
+const S={kls:st.get('kls')||'',rekap:null,api:st.get('api')||'',info:null,k:JSON.parse(st.get('k')||'null'),nama:st.get('nama')||'',keg:st.get('keg')||'',reader:null,abort:null,scan:false,last:null,log:[],santri:null,busy:false};
 async function call(fn,...args){
   const r=await fetch(S.api,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn,args}),redirect:'follow'});
   const j=await r.json(); if(!j.ok) throw new Error(j.error||'Gagal'); return j.data;
@@ -62,10 +64,11 @@ function render(){
   app.append(vTap());
 }
 function vApi(){
-  const i=el('input',{placeholder:'https://script.google.com/macros/s/…/exec'});
-  return el('div',{class:'card'},el('h2',{},'Pengaturan awal'),el('span',{class:'mu'},'Tempel link aplikasi Laporan Perkembangan Santri (yang berakhiran /exec). Cukup sekali di HP ini.'),
+  const i=el('input',{placeholder:'https://script.google.com/macros/s/…/exec'}); let msg;
+  return el('div',{class:'card'},el('h2',{},'Pengaturan awal'),el('span',{class:'mu'},'Halaman ini belum tahu alamat aplikasinya. Cara termudah: buka aplikasi SI-EVALUATION → Tap Kartu → tekan tombol 📶 Pindai kartu dengan NFC HP ini. Atau tempel link aplikasi di bawah (cukup sekali di HP ini).'),
     el('div',{class:'f'},el('label',{},'Link aplikasi'),i),
-    el('button',{class:'p',onclick:()=>{ const v=i.value.trim(); if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/.test(v)){ alert('Link harus berbentuk https://script.google.com/macros/s/…/exec'); return; } S.api=v; st.set('api',v); mulai(); }},'Simpan'));
+    msg=el('div'),
+    el('button',{class:'p',onclick:()=>{ const v=rapiApi(i.value); if(!v){ msg.replaceChildren(el('div',{class:'res er'},'Link belum benar. Salin link aplikasi SI-EVALUATION dari WhatsApp/browser (berisi script.google.com/macros/s/…/exec).')); return; } S.api=v; st.set('api',v); mulai(); }},'Simpan'));
 }
 function vLogin(){
   const nm=el('input',{placeholder:'Nama Anda, mis. Ust. Ahmad (guru SMP)',value:st.get('nama')||''});
@@ -80,7 +83,7 @@ function vLogin(){
     el('button',{onclick:()=>{ if(confirm('Ganti link aplikasi?')){ st.set('api',null); S.api=''; render(); } }},'Ganti link aplikasi'));
 }
 function vTap(){
-  const keg=el('select',{onchange:e=>{S.keg=e.target.value;st.set('keg',S.keg);S.last=null;render();}},el('option',{value:''},'Pilih kegiatan…'),
+  const keg=el('select',{onchange:e=>{S.keg=e.target.value;st.set('keg',S.keg);S.last=null;S.rekap=null;render();muatRekap();}},el('option',{value:''},'Pilih kegiatan…'),
     S.info.kegiatan.map(k=>el('option',{value:k.nama,selected:k.nama===S.keg?'':null},k.nama)));
   const r=S.last;
   const hasil=!r?null:r.status==='ok'?el('div',{class:'res ok'},el('div',{class:'nm'},'✓ '+r.santri.nama),el('div',{},r.santri.kelas+' · '+r.kegiatan+' · '+r.jam),r.ket?el('div',{style:/TANPA|TERLAMBAT/.test(r.ket)?'font-weight:800;color:var(--er)':''},r.ket):null)
@@ -94,8 +97,28 @@ function vTap(){
       el('span',{class:'mu'},S.scan?'Biarkan layar menyala. Tidak perlu menekan apa pun di antara kartu.':'Tekan tombol di bawah (perlu sekali tiap halaman dibuka).'),
       !S.scan?el('button',{class:'p',disabled:!S.keg,onclick:mulaiScan},S.keg?'Mulai pindai NFC':'Pilih kegiatan dulu'):null),
     S.busy?el('div',{class:'res'},'Mencatat…'):hasil,
+    vRekap(),
+    el('button',{onclick:kembali},'⬅ Selesai, kembali ke aplikasi'),
     S.log.length?el('div',{class:'card'},el('h2',{},'Tercatat di HP ini ('+S.log.length+')'),el('div',{class:'log'},S.log.slice(0,25).map(x=>el('div',{},el('span',{},x.santri.nama+' · '+x.kegiatan),el('span',{class:'tag'+(/TANPA|TERLAMBAT/.test(x.ket||'')?' a':'')},x.jam))))):null);
 }
+/* Rekap kegiatan terpilih hari ini: siapa sudah tap dan siapa belum, bisa disaring per kelas. */
+async function muatRekap(){ if(!S.keg||!S.k||!S.info) return;
+  try{ S.rekap=await call('getRekapKartu',S.k,S.info.today,S.keg,S.kls||''); }catch(e){ S.rekap={err:e.message}; } render(); }
+function vRekap(){
+  if(!S.keg) return null; const r=S.rekap;
+  if(!r) return el('div',{class:'card'},el('span',{class:'mu'},'Memuat rekap…'));
+  if(r.err) return el('div',{class:'res er'},r.err);
+  const kls=el('select',{onchange:e=>{S.kls=e.target.value;st.set('kls',S.kls);S.rekap=null;render();muatRekap();}},el('option',{value:''},'Semua kelas'),
+    (r.kelasList||[]).map(k=>el('option',{value:k,selected:k===S.kls?'':null},k)));
+  return el('div',{class:'card'},el('div',{class:'row sp'},el('h2',{},'Rekap '+r.kegiatan+' hari ini'),el('button',{style:'padding:6px 10px;font-size:13px',onclick:()=>{S.rekap=null;render();muatRekap();}},'↻')),
+    el('div',{class:'f'},el('label',{},'Kelas'),kls),
+    el('div',{class:'row',style:'gap:14px'},el('span',{class:'tag'},r.hadir.length+' sudah tap'),el('span',{class:'tag a'},r.belum.length+' belum')),
+    r.hadir.length?el('div',{class:'log'},r.hadir.slice().reverse().slice(0,60).map(x=>el('div',{},el('span',{},x.nama+' · '+x.kelas),el('span',{class:'tag'+(/TANPA|TERLAMBAT/.test(x.ket||'')?' a':'')},x.jam)))):null,
+    r.belum.length?el('details',{},el('summary',{style:'cursor:pointer;font-weight:700'},'Belum tap ('+r.belum.length+')'),el('div',{class:'mu',style:'margin-top:6px'},r.belum.map(x=>x.nama+' ('+x.kelas+')').join(', '))):null);
+}
+/** Menutup tab pemindai (dibuka dari aplikasi); bila tidak bisa ditutup, pindah ke aplikasi. */
+function kembali(){ if(S.abort) S.abort.abort(); S.scan=false; try{ window.close(); }catch(e){}
+  setTimeout(()=>{ location.href=S.api||'/'; },300); }
 function vDaftar(r){
   const sel=el('select',{},el('option',{value:''},'Pilih santri pemilik kartu…'),(S.santri||[]).map(s=>el('option',{value:s.nis},s.nama+' · '+s.kelas+' · '+s.nis)));
   return el('div',{class:'res wr'},el('b',{},'Kartu belum dikenal'),el('div',{class:'mu'},'Nomor seri: '+r.kode+(r.teks?' · isi: '+r.teks:'')),
@@ -122,7 +145,7 @@ async function kirim(serial,teks){
   const kunciTap=serial+'|'+teks; if(sedang) return; if(kunciTap===terakhir.k&&Date.now()-terakhir.t<4000) return;   // abaikan tempelan ganda
   terakhir={k:kunciTap,t:Date.now()}; sedang=true; S.busy=true; render();
   try{ const r=await call('tapKartu',S.k,S.keg,serial,teks); S.last=r;
-    if(r.status==='ok'){ S.log.unshift(r); beep(true); } else { beep(false); }
+    if(r.status==='ok'){ S.log.unshift(r); beep(true); muatRekap(); } else { beep(false); }
     if(r.status==='baru'&&!S.santri) S.santri=await call('santriDaftar',S.k); }
   catch(e){ S.last={status:'er',pesan:e.message}; beep(false); if(/PIN|nama/i.test(e.message)){ S.k=null; st.set('k',null); } }
   sedang=false; S.busy=false; render();
@@ -130,7 +153,7 @@ async function kirim(serial,teks){
 $('#out').onclick=()=>{ if(S.abort) S.abort.abort(); S.scan=false; S.k=null; st.set('k',null); render(); };
 async function mulai(){ render(); try{ S.info=await call('infoTap'); $('#lembaga').textContent=S.info.lembaga||'Absensi dengan NFC HP Android'; }
   catch(e){ $('#app').replaceChildren(el('div',{class:'res er'},'Tidak bisa terhubung ke aplikasi: '+e.message),el('button',{onclick:()=>{st.set('api',null);S.api='';render();}},'Ganti link aplikasi')); return; }
-  render(); }
+  render(); muatRekap(); }
 if(S.api) mulai(); else render();
 </script>
 </body>
